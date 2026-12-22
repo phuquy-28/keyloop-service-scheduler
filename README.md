@@ -55,9 +55,11 @@ curl -i -X POST "http://localhost:8080/api/v1/appointments" \
   -H "Idempotency-Key: 11111111-1111-4111-8111-111111111111" \
   -d '{"dealershipId":1,"serviceId":1,"startTime":"2026-12-22T09:00:00Z","vehicleId":1}'
 
-# Read an appointment
-curl "http://localhost:8080/api/v1/appointments/1"
+# Read an appointment (scoped by dealership)
+curl "http://localhost:8080/api/v1/appointments/1?dealershipId=1"
 
-# Cancel an appointment (frees bay + technician immediately)
-curl -i -X PATCH "http://localhost:8080/api/v1/appointments/1/cancel"
+# Cancel an appointment (frees bay + technician immediately; idempotent)
+curl -i -X PATCH "http://localhost:8080/api/v1/appointments/1/cancel?dealershipId=1"
 ```
+
+See `docs/demo-requests.sh` and `docs/requests.http` for the full demo flow.
