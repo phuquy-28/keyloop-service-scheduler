@@ -9,6 +9,8 @@ import com.keyloop.scheduler.repository.AppointmentRepository;
 import com.keyloop.scheduler.support.SqlStateUtils;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
@@ -23,6 +25,8 @@ import java.util.Optional;
  */
 @Service
 public class BookingService {
+
+    private static final Logger log = LoggerFactory.getLogger(BookingService.class);
 
     private static final String ATTEMPTS_METRIC = "scheduler.booking.attempts";
     private static final String DURATION_METRIC = "scheduler.booking.duration";
@@ -55,6 +59,8 @@ public class BookingService {
                         appointmentRepository.findByDealershipIdAndIdempotencyKey(dealershipId, idempotencyKey);
                 if (existing.isPresent()) {
                     recordAttempt("replayed");
+                    log.info("appointment.replayed appointmentId={} dealershipId={} serviceId={} idempotencyKey={}",
+                            existing.get().getId(), dealershipId, serviceId, idempotencyKey);
                     return new BookingOutcome(existing.get(), false);
                 }
             }
@@ -63,11 +69,16 @@ public class BookingService {
                 Appointment created = bookingTransactionService.create(
                         dealershipId, serviceId, startTime, vehicleId, idempotencyKey);
                 recordAttempt("created");
+                log.info("appointment.created appointmentId={} dealershipId={} serviceId={} bayId={} technicianId={} startTime={} endTime={} idempotencyKey={}",
+                        created.getId(), dealershipId, serviceId, created.getServiceBayId(),
+                        created.getTechnicianId(), created.getStartTime(), created.getEndTime(), idempotencyKey);
                 return new BookingOutcome(created, true);
             } catch (DataAccessException ex) {
                 String sqlState = SqlStateUtils.extract(ex);
                 if (SqlStateUtils.EXCLUSION_VIOLATION.equals(sqlState)) {
                     recordAttempt("conflict");
+                    log.warn("appointment.conflict dealershipId={} serviceId={} startTime={} sqlState=23P01",
+                            dealershipId, serviceId, startTime);
                     throw new ConcurrentBookingConflictException("Requested slot is no longer available", ex);
                 }
                 if (SqlStateUtils.UNIQUE_VIOLATION.equals(sqlState) && hasKey) {
@@ -76,12 +87,16 @@ public class BookingService {
                             .findByDealershipIdAndIdempotencyKey(dealershipId, idempotencyKey)
                             .orElseThrow(() -> ex);
                     recordAttempt("replayed");
+                    log.info("appointment.replayed appointmentId={} dealershipId={} serviceId={} idempotencyKey={} resolvedFromUniqueViolation=true",
+                            winner.getId(), dealershipId, serviceId, idempotencyKey);
                     return new BookingOutcome(winner, false);
                 }
                 recordAttempt("error");
                 throw ex;
             } catch (ApiException ex) {
                 recordAttempt(outcomeFor(ex.getCode()));
+                log.warn("appointment.rejected code={} dealershipId={} serviceId={} startTime={} detail={}",
+                        ex.getCode(), dealershipId, serviceId, startTime, ex.getMessage());
                 throw ex;
             }
         } finally {
@@ -95,7 +110,11 @@ public class BookingService {
     }
 
     public Appointment cancelAppointment(Long dealershipId, Long appointmentId) {
-        return bookingTransactionService.cancel(dealershipId, appointmentId);
+        Appointment cancelled = bookingTransactionService.cancel(dealershipId, appointmentId);
+        log.info("appointment.cancelled appointmentId={} dealershipId={} status={} bayId={} technicianId={}",
+                cancelled.getId(), dealershipId, cancelled.getStatus(),
+                cancelled.getServiceBayId(), cancelled.getTechnicianId());
+        return cancelled;
     }
 
     private void recordAttempt(String outcome) {
